@@ -12,7 +12,7 @@ const BUSY_ERROR = "The service is busy right now. No credits were used. Try aga
 const CONCURRENT_ERROR = "Too many checks are running on your account. Wait for one to finish, then try again. No credits were used.";
 const CONCURRENT_LIMIT = { error: "rate_limited", reason: "too_many_concurrent" };
 const IN_PROGRESS = "This check is still running. Wait a moment, then check your credit balance before running it again.";
-const NOT_HUMANIZED = "Our detector didn't rate the rewrite as likely human-written, so your text is unchanged. No credits were used. Try again, or choose a different rewrite mode.";
+const NOT_HUMANIZED = "No rewrite came back with a likely human-written rating from our detector, so your text is unchanged. No credits were used. Try again, or choose a different rewrite mode.";
 const INVALID_KEY = "Your API key didn't work. It may be mistyped or revoked. Enter it again, or create a new key at https://aicheckerhumanizer.com/account#api";
 
 function response(body: object, status = 200, retryAfter?: string): Response {

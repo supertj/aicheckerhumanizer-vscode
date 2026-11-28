@@ -41,7 +41,7 @@ A check costs 1 credit per scored word, and only when it returns a verdict. A re
 ## Settings
 
 - `aicheckerhumanizer.mode`: `standard` (default), `academic`, `casual` or `concise`.
-- `aicheckerhumanizer.strength`: `light`, `medium` (default) or `heavy`. Sets how much the wording changes. When our detector checks a full English rewrite, only Rewrite mode applies.
+- `aicheckerhumanizer.strength`: `light`, `medium` (default) or `heavy`. Sets how much the wording changes when passages are rewritten one by one. For a full English rewrite checked by our detector, only Rewrite mode is used.
 
 The API key isn't a setting: it's kept in VS Code's secret storage, so it doesn't end up in `settings.json` or Settings Sync. Run **Set API Key** with an empty value to remove it.
 
@@ -49,8 +49,7 @@ The API key isn't a setting: it's kept in VS Code's secret storage, so it doesn'
 
 - The extension connects to `https://aicheckerhumanizer.com/api/v1` only when you run a check, a rewrite, Set API Key or a balance check. A check sends only the selected text; a rewrite sends the selected text with your mode and strength. Every request carries your API key. Nothing else from the file or the workspace is sent.
 - No telemetry, no analytics.
-- On our side, text sent for a check isn't saved in our database. We cache passage fingerprints and scores, without the text, for 24 hours. Each request from the extension carries a request ID, so the scores and sentence positions it gets back (also without the text) are kept for 24 hours too, and a retry of that same request returns the same result. A rewrite can be fetched for about 70 minutes; its encrypted text is then deleted at the next cleanup, once the task has been finished for at least 10 minutes. For 90 days we keep a record of each request (time, key ID, word count, credits charged and our processing cost) without any text. The text is processed by the model providers behind our engine, which don't train on it.
-- Full details, including which providers process the text, are in our [privacy policy](https://aicheckerhumanizer.com/privacy).
+- What we keep on our side, for how long, and which providers process the text is set out in our [privacy policy](https://aicheckerhumanizer.com/privacy).
 
 ## Also on Open VSX
 
