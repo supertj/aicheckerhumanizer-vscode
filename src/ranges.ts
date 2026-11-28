@@ -32,11 +32,32 @@ export function shiftHighlights(ranges: readonly Highlight[], changes: readonly 
   return shifted;
 }
 
+function mapOffset(offset: number, changes: readonly OffsetChange[], edge: "start" | "end"): number {
+  let mapped = offset;
+  // Compare against the original offset so changes in one event can arrive in any order.
+  for (const { rangeOffset, rangeLength, textLength } of changes) {
+    const changeEnd = rangeOffset + rangeLength;
+    if (changeEnd < offset || (changeEnd === offset && (rangeLength > 0 || edge === "start"))) {
+      mapped += textLength - rangeLength;
+    } else if (rangeOffset < offset) {
+      const boundary = edge === "start" ? rangeOffset : rangeOffset + textLength;
+      mapped += boundary - offset;
+    }
+  }
+  return mapped;
+}
+
+export function mapRewriteRange(range: OffsetRange, changes: readonly OffsetChange[]): OffsetRange {
+  // Keep insertions at the edges outside the selection.
+  const start = mapOffset(range.start, changes, "start");
+  const end = mapOffset(range.end, changes, "end");
+  return { start, end: Math.max(start, end) };
+}
+
 export function replacementRange(
-  start: number,
+  range: OffsetRange,
   original: string,
   readRange: ((range: OffsetRange) => string | undefined) | undefined,
 ): OffsetRange | undefined {
-  const range = { start, end: start + original.length };
   return readRange?.(range) === original ? range : undefined;
 }

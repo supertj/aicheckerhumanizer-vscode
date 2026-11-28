@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { replacementRange, shiftHighlights, type Highlight, type OffsetChange } from "../src/ranges";
+import { mapRewriteRange, replacementRange, shiftHighlights, type Highlight, type OffsetChange } from "../src/ranges";
 
 const ai: Highlight = { start: 10, end: 20, color: "ai" };
 const suspicious: Highlight = { start: 25, end: 30, color: "suspicious" };
@@ -50,12 +50,32 @@ describe("highlight offsets", () => {
 
 describe("rewrite replacement decision", () => {
   const original = "🙂 original\r\ntext";
-  const start = 5;
+  const selection = { start: 5, end: 5 + original.length };
+
+  it("keeps simultaneous insertions at the start and end outside the selection", () => {
+    const changes = [
+      { rangeOffset: selection.end, rangeLength: 0, textLength: 6 },
+      { rangeOffset: selection.start, rangeLength: 0, textLength: 2 },
+    ];
+    const expected = { start: selection.start + 2, end: selection.end + 2 };
+    expect(mapRewriteRange(selection, changes)).toEqual(expected);
+    expect(mapRewriteRange(selection, changes.reverse())).toEqual(expected);
+  });
+
+  it("checks the whole mapped range when a replacement extends the original text", () => {
+    const edited = `${original} more`;
+    const document = `here ${edited}`;
+    const mapped = mapRewriteRange(selection, [
+      { rangeOffset: selection.start, rangeLength: original.length, textLength: edited.length },
+    ]);
+    expect(mapped).toEqual({ start: selection.start, end: selection.start + edited.length });
+    expect(replacementRange(mapped, original, (range) => document.slice(range.start, range.end))).toBeUndefined();
+  });
 
   it("replaces at the same offsets when the exact text still matches, even if surrounding text changed", () => {
     const document = "new! " + original + "\r\nDifferent ending.";
-    expect(replacementRange(start, original, (range) => document.slice(range.start, range.end)))
-      .toEqual({ start, end: start + original.length });
+    expect(replacementRange(selection, original, (range) => document.slice(range.start, range.end)))
+      .toEqual(selection);
   });
 
   it.each([
@@ -63,12 +83,12 @@ describe("rewrite replacement decision", () => {
     "here " + original.replace("original", "modified"),
     "here " + original.replace("\r\n", "\n"),
     "here ",
-  ])("falls back to clipboard when the captured text has shifted, changed, or been deleted", (document) => {
-    expect(replacementRange(start, original, (range) => document.slice(range.start, range.end))).toBeUndefined();
+  ])("falls back to clipboard when the mapped range does not contain the exact original text", (document) => {
+    expect(replacementRange(selection, original, (range) => document.slice(range.start, range.end))).toBeUndefined();
   });
 
   it("falls back to clipboard for closed documents or invalid offsets", () => {
-    expect(replacementRange(start, original, undefined)).toBeUndefined();
-    expect(replacementRange(start, original, () => undefined)).toBeUndefined();
+    expect(replacementRange(selection, original, undefined)).toBeUndefined();
+    expect(replacementRange(selection, original, () => undefined)).toBeUndefined();
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiClient, formatBalance, formatDetection, formatHumanize, rewriteOutput, type HumanizeTask } from "../src/api";
+import { ApiClient, formatBalance, formatDetection, formatHumanize, rewriteOutput, type Detection, type HumanizeTask } from "../src/api";
 
 const KEY = "ach_live_" + "x".repeat(32);
 const BASE = "https://aicheckerhumanizer.com/api/v1";
@@ -7,10 +7,12 @@ const TASK_ID = "example-task";
 const QUEUED: HumanizeTask = { taskId: TASK_ID, status: "queued", output: null };
 const COMPLETED: HumanizeTask = { taskId: TASK_ID, status: "completed", output: "Rewritten text." };
 const NETWORK_ERROR = "Couldn't reach AI Checker Humanizer. Check your connection, then check your credit balance before trying again.";
-const POLL_ERROR = "The rewrite is still running after 10 minutes. It may still finish and use credits, so check your balance before trying again.";
+const POLL_ERROR = "We stopped waiting for the rewrite after 10 minutes. It may still finish and use credits. Check your balance before trying again.";
 const BUSY_ERROR = "The service is busy right now. No credits were used. Try again in a minute.";
+const CONCURRENT_ERROR = "Too many checks are running at once. Wait a few seconds and try again. No credits were used.";
+const CONCURRENT_LIMIT = { error: "rate_limited", reason: "too_many_concurrent" };
 const IN_PROGRESS = "This check is still running. Wait a moment, then check your credit balance before running it again.";
-const NOT_HUMANIZED = "We couldn't rewrite this so our detector rates it as human, so your text wasn't changed. No credits were used. Try again, or try a different rewrite mode.";
+const NOT_HUMANIZED = "Our detector didn't rate the rewrite as likely human, so we kept your original text. No credits were used. Try again, or choose a different rewrite mode.";
 const INVALID_KEY = "Your API key didn't work. It may be mistyped or revoked. Enter it again, or create a new key at https://aicheckerhumanizer.com/account#api";
 
 function response(body: object, status = 200, retryAfter?: string): Response {
@@ -105,7 +107,7 @@ describe("API client", () => {
     [409, { error: "busy" }, "Another rewrite on your account is still running. Wait for it to finish, then try again.", undefined],
     [413, { error: "too_long", maxWords: 10_000 }, "The selection is too long. A check takes up to 10,000 words. Select less text and try again.", undefined],
     [413, { error: "too_long" }, "The selection is too long. Select less text and try again.", undefined],
-    [413, { error: "too_many_units" }, "The selection has too many paragraphs to rewrite at once. Select less text and try again.", undefined],
+    [413, { error: "too_many_units" }, "This selection splits into more than 200 chunks, the limit for one rewrite. Select less text and try again.", undefined],
     [422, { error: "language_unsupported" }, "This text isn't in a language we support. We work with English, Spanish, Portuguese and French.", undefined],
     [422, { error: "nothing_to_rewrite" }, "There's nothing we can rewrite in this selection. Select at least one full sentence.", undefined],
     [429, { error: "api_paused" }, "Too many checks or rewrites today ended without a result, so new ones are paused until midnight UTC. No credits were used.", undefined],
@@ -147,12 +149,39 @@ describe("API client", () => {
     expect(transport).toHaveBeenCalledTimes(1);
   });
 
+  it("waits for retryAfter before retrying the concurrent detection limit with the same key", async () => {
+    const { client, transport, idempotencyKeys } = setup();
+    transport
+      .mockResolvedValueOnce(response({ ...CONCURRENT_LIMIT, retryAfter: 2 }, 429, "30"))
+      .mockResolvedValueOnce(response({ verdict: null }));
+    const result = client.detect("text");
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(transport).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toEqual({ verdict: null });
+    expect(transport).toHaveBeenCalledTimes(2);
+    const [key, retryKey] = idempotencyKeys();
+    expect(key).not.toBeNull();
+    expect(retryKey).toBe(key);
+  });
+
+  it("shows the concurrent detection limit after two retries", async () => {
+    const { client, transport } = setup();
+    transport.mockImplementation(async () => response(CONCURRENT_LIMIT, 429, "30"));
+    const result = expect(client.detect("text")).rejects.toThrow(CONCURRENT_ERROR);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(transport).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await result;
+    expect(transport).toHaveBeenCalledTimes(3);
+  });
+
   it.each(["<html>Error</html>", "{}", '{"message":null}', '{"message":""}', "null"])(
     "uses the HTTP fallback when the response has no message (%s)",
     async (body) => {
       const { client, transport } = setup();
       transport.mockResolvedValue(new Response(body, { status: 502 }));
-      await expect(client.getBalance()).rejects.toThrow("Something went wrong (error 502). Try again in a minute.");
+      await expect(client.getBalance()).rejects.toThrow("Something went wrong (error 502). Try again.");
     },
   );
 
@@ -322,13 +351,14 @@ describe("API client", () => {
   });
 
   it.each([
-    [503, { retryAfter: 31 }, "2"],
-    [409, { error: "in_progress" }, "31"],
-    [503, {}, "invalid"],
-  ] as const)("stops retries on HTTP %i if the indicated delay is too long or invalid", async (status, body, header) => {
+    [503, { retryAfter: 31 }, "2", BUSY_ERROR],
+    [409, { error: "in_progress" }, "31", IN_PROGRESS],
+    [503, {}, "invalid", BUSY_ERROR],
+    [429, { ...CONCURRENT_LIMIT, retryAfter: 31 }, "2", CONCURRENT_ERROR],
+  ] as const)("stops retries on HTTP %i if the indicated delay is too long or invalid", async (status, body, header, message) => {
     const { client, transport } = setup();
     transport.mockResolvedValue(response({ ...body, message: "Try later." }, status, header));
-    await expect(client.detect("text")).rejects.toThrow(status === 503 ? BUSY_ERROR : IN_PROGRESS);
+    await expect(client.detect("text")).rejects.toThrow(message);
     expect(transport).toHaveBeenCalledTimes(1);
   });
 
@@ -461,16 +491,16 @@ describe("API message formatting", () => {
   ] as const)("formats a dominant-language %s verdict", (label, name) => {
     expect(formatDetection({
       score: 81,
-      verdict: { basis: "dominant_language", label },
+      verdict: { basis: "dominant_language", language: "en", label },
       sentences: (["ai", "suspicious", "human", "unsupported", "unscored", null] as const).map((color) => ({
         start: 0, end: 1, color,
       })),
       creditsCharged: 1_234,
       creditsRemaining: 3_456,
-    })).toBe(`AI score 81/100: ${name}.\n1,234 credits used, 3,456 left.\n2 of 3 sentences look AI-written.`);
+    })).toBe(`AI score 81/100: ${name}.\n1,234 credits used, 3,456 left.\n2 of 3 scored sentences look AI-written or suspicious.`);
   });
 
-  it("formats multilingual verdicts and explains when there are no sentence colors", () => {
+  it("formats multilingual verdicts without a sentence note when the verdict includes other languages", () => {
     expect(formatDetection({
       score: 56,
       verdict: {
@@ -487,8 +517,31 @@ describe("API message formatting", () => {
       "French (1,200 words): Mixed.",
       "DE (1 word): Mixed.",
       "3,456 left.",
-      "Spanish and French get a verdict for the whole text, so no sentences are highlighted.",
     ].join("\n"));
+  });
+
+  const wholeTextNote = "Spanish and French get a verdict for the whole text, so no sentences are highlighted.";
+
+  it.each([
+    ["es", true], ["fr", true], ["en", false], ["pt", false],
+  ] as const)("only explains the absence of sentence colors for Spanish or French dominant verdicts (%s)", (language, showNote) => {
+    const verdict: Detection["verdict"] = { basis: "dominant_language", language, label: "mixed" };
+    const message = formatDetection({ score: 56, verdict, sentences: [{ start: 0, end: 1, color: null }] });
+    expect(message).toBe(showNote ? `AI score 56/100: Mixed.\n${wholeTextNote}` : "AI score 56/100: Mixed.");
+  });
+
+  it("explains the absence of sentence colors when all verdict parts are Spanish or French", () => {
+    expect(formatDetection({
+      score: 56,
+      verdict: {
+        basis: "per_language",
+        parts: [
+          { language: "es", words: 250, label: "likely_ai" },
+          { language: "fr", words: 300, label: "mixed" },
+        ],
+      },
+      sentences: [],
+    })).toBe(`Overall AI score 56/100.\nSpanish (250 words): Likely AI-written.\nFrench (300 words): Mixed.\n${wholeTextNote}`);
   });
 
   it.each([
@@ -505,19 +558,19 @@ describe("API message formatting", () => {
   it("counts human-only sentence colors with zero flags", () => {
     expect(formatDetection({
       score: 0,
-      verdict: { basis: "dominant_language", label: "likely_human" },
+      verdict: { basis: "dominant_language", language: "en", label: "likely_human" },
       sentences: [{ start: 0, end: 5, color: "human" }],
-    })).toBe("AI score 0/100: Likely human-written.\n0 of 1 sentences look AI-written.");
+    })).toBe("AI score 0/100: Likely human-written.\n0 of 1 scored sentences look AI-written or suspicious.");
   });
 
   it("uses singular wording for one flagged sentence and one credit used", () => {
     expect(formatDetection({
       score: 50,
-      verdict: { basis: "dominant_language", label: "mixed" },
+      verdict: { basis: "dominant_language", language: "en", label: "mixed" },
       sentences: [{ start: 0, end: 5, color: "ai" }, { start: 6, end: 11, color: "human" }],
       creditsCharged: 1,
       creditsRemaining: 10,
-    })).toBe("AI score 50/100: Mixed.\n1 credit used, 10 left.\n1 of 2 sentences looks AI-written.");
+    })).toBe("AI score 50/100: Mixed.\n1 credit used, 10 left.\n1 of 2 scored sentences looks AI-written or suspicious.");
   });
 
   it("formats completion and partial completion with skipped words", () => {
@@ -532,7 +585,7 @@ describe("API message formatting", () => {
   });
 
   it.each([
-    ["unchanged", undefined, undefined, "Nothing needed changing. No credits were used."],
+    ["unchanged", undefined, undefined, "The rewrite left your text as it was. No credits were used."],
     ["failed", "not_humanized", "Try a different mode.", NOT_HUMANIZED],
     ["failed", "not_humanized", "Retry with a new Idempotency-Key.", NOT_HUMANIZED],
     ["failed", "not_humanized", undefined, NOT_HUMANIZED],

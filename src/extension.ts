@@ -3,7 +3,7 @@ import {
   ApiClient, ApiError, CREDITS_URL, KEY_URL, formatBalance, formatDetection, formatHumanize, rewriteOutput,
   type Balance, type Mode, type Strength,
 } from "./api";
-import { replacementRange, shiftHighlights, type Highlight, type OffsetChange, type OffsetRange } from "./ranges";
+import { mapRewriteRange, replacementRange, shiftHighlights, type Highlight, type OffsetChange, type OffsetRange } from "./ranges";
 
 const EXTENSION = "aicheckerhumanizer";
 const KEY = "apiKey";
@@ -28,6 +28,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const highlights = new Map<string, Highlight[]>();
   const busy = { check: false, humanize: false };
   let pendingCheck: { document: vscode.TextDocument; edits: OffsetChange[][] } | undefined;
+  let pendingRewrite: { document: vscode.TextDocument; range: OffsetRange } | undefined;
   let keySubmission = 0;
 
   function draw(editor: vscode.TextEditor): void {
@@ -171,9 +172,9 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   }
 
-  async function insertRewrite(document: vscode.TextDocument, start: number, original: string, output: string): Promise<string> {
+  async function insertRewrite(document: vscode.TextDocument, selection: OffsetRange, original: string, output: string): Promise<string> {
     if (!document.isClosed) {
-      const range = replacementRange(start, original, (offsets) => {
+      const range = replacementRange(selection, original, (offsets) => {
         const candidate = editorRange(document, offsets);
         if (document.offsetAt(candidate.start) === offsets.start && document.offsetAt(candidate.end) === offsets.end) {
           return document.getText(candidate);
@@ -186,23 +187,29 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }
     await vscode.env.clipboard.writeText(output);
-    return "We couldn't replace your selection because the text changed, the file was closed or it's read-only. The rewrite was copied to your clipboard instead.";
+    return "We couldn't replace the selection, so the rewrite is on your clipboard.";
   }
 
   async function humanize(document: vscode.TextDocument, start: number, original: string): Promise<void> {
     const settings = vscode.workspace.getConfiguration(EXTENSION, document);
     const mode = settings.get<Mode>("mode", "standard");
     const strength = settings.get<Strength>("strength", "medium");
-    const client = new ApiClient(await getKey(), fetch);
-    const { task, skippedWords } = await withProgress("Humanizing… this can take a few minutes.", async () => {
-      const initial = await client.startHumanize(original, mode, strength);
-      const task = await client.pollHumanize(initial);
-      return { task, skippedWords: initial.skippedWords ?? 0 };
-    });
-    const output = rewriteOutput(task);
-    const clipboard = output === undefined ? "" : await insertRewrite(document, start, original, output);
-    const summary = formatHumanize(task, skippedWords);
-    void vscode.window.showInformationMessage(clipboard ? `${clipboard} ${summary}` : summary);
+    const tracked = { document, range: { start, end: start + original.length } };
+    pendingRewrite = tracked;
+    try {
+      const client = new ApiClient(await getKey(), fetch);
+      const { task, skippedWords } = await withProgress("Humanizing… this can take a few minutes.", async () => {
+        const initial = await client.startHumanize(original, mode, strength);
+        const task = await client.pollHumanize(initial);
+        return { task, skippedWords: initial.skippedWords ?? 0 };
+      });
+      const output = rewriteOutput(task);
+      const clipboard = output === undefined ? "" : await insertRewrite(document, tracked.range, original, output);
+      const summary = formatHumanize(task, skippedWords);
+      void vscode.window.showInformationMessage(clipboard ? `${clipboard} ${summary}` : summary);
+    } finally {
+      pendingRewrite = undefined;
+    }
   }
 
   async function useSelection(operation: keyof typeof busy): Promise<void> {
@@ -273,11 +280,13 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!contentChanges.length) return;
       const uri = document.uri.toString();
       const current = highlights.get(uri);
-      const tracked = pendingCheck?.document === document ? pendingCheck : undefined;
-      if (!current && !tracked) return;
+      const check = pendingCheck?.document === document ? pendingCheck : undefined;
+      const rewrite = pendingRewrite?.document === document ? pendingRewrite : undefined;
+      if (!current && !check && !rewrite) return;
       const changes = contentChanges.map(({ rangeOffset, rangeLength, text }) =>
         ({ rangeOffset, rangeLength, textLength: text.length }));
-      if (tracked) tracked.edits.push(changes);
+      if (check) check.edits.push(changes);
+      if (rewrite) rewrite.range = mapRewriteRange(rewrite.range, changes);
       if (current) {
         const ranges = shiftHighlights(current, changes);
         if (ranges.length) highlights.set(uri, ranges);

@@ -79,7 +79,7 @@
           "type": "string",
           "enum": ["light", "medium", "heavy"],
           "default": "medium",
-          "description": "How much the wording changes. English rewrites that our detector checks use the rewrite mode only."
+          "description": "How much the wording changes. English rewrites that our detector checks ignore this and use the rewrite mode."
         }
       }
     }

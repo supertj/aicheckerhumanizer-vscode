@@ -6,11 +6,12 @@ const mocks = vi.hoisted(() => {
   const document = {
     uri: "test-document",
     isClosed: false,
-    getText: vi.fn(() => "Original text."),
+    getText: vi.fn<(range?: { start: number; end: number }) => string>(() => "Original text."),
     offsetAt: (offset: number) => offset,
     positionAt: (offset: number) => offset,
   };
-  const editor = { document, selection: { start: 0 } };
+  const editor = { document, selection: { start: 0, end: "Original text.".length } };
+  type ChangeEvent = { document: typeof document; contentChanges: { rangeOffset: number; rangeLength: number; text: string }[] };
   return {
     document,
     editor,
@@ -28,9 +29,10 @@ const mocks = vi.hoisted(() => {
     workspace: {
       applyEdit: vi.fn(async () => true),
       getConfiguration: () => ({ get: (_name: string, fallback: string) => fallback }),
-      onDidChangeTextDocument: vi.fn(),
+      onDidChangeTextDocument: vi.fn<(listener: (event: ChangeEvent) => void) => void>(),
       onDidCloseTextDocument: vi.fn(),
     },
+    replace: vi.fn(),
     clipboard: { writeText: vi.fn() },
     openExternal: vi.fn(),
   };
@@ -48,7 +50,7 @@ vi.mock("vscode", () => ({
     constructor(readonly start: number, readonly end: number) {}
   },
   WorkspaceEdit: class {
-    replace() {}
+    replace = mocks.replace;
   },
 }));
 
@@ -73,6 +75,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", transport);
   mocks.commands.clear();
   mocks.document.isClosed = false;
+  mocks.editor.selection = { start: 0, end: "Original text.".length };
   mocks.window.activeTextEditor = mocks.editor;
   activate({ subscriptions: [], secrets } as unknown as ExtensionContext);
 });
@@ -182,6 +185,33 @@ describe("Editor prompts", () => {
 describe("Humanize selection", () => {
   const completed = { taskId: "test-task", status: "completed", output: "A rewrite.", creditsCharged: 5 };
 
+  it("replaces the original selection after text is inserted above it during the rewrite", async () => {
+    const original = "Original text.";
+    const heading = "Heading\n";
+    const inserted = "New line 🙂\n";
+    let contents = heading + original;
+    const selection = { start: heading.length, end: contents.length };
+    mocks.editor.selection = selection;
+    mocks.document.getText.mockImplementation((range) => range ? contents.slice(range.start, range.end) : contents);
+    let finishRewrite!: (response: Response) => void;
+    transport.mockReturnValue(new Promise((resolve) => { finishRewrite = resolve; }));
+
+    const command = runCommand("humanize");
+    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+    contents = inserted + contents;
+    const [onChange] = mocks.workspace.onDidChangeTextDocument.mock.lastCall!;
+    onChange({ document: mocks.document, contentChanges: [{ rangeOffset: 0, rangeLength: 0, text: inserted }] });
+    finishRewrite(Response.json(completed, { status: 202 }));
+    await command;
+
+    expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(mocks.document.uri, {
+      start: selection.start + inserted.length,
+      end: selection.end + inserted.length,
+    }, completed.output);
+    expect(mocks.workspace.applyEdit).toHaveBeenCalledTimes(1);
+    expect(mocks.clipboard.writeText).not.toHaveBeenCalled();
+  });
+
   it.each(["changed", "closed", "read-only", "edit rejected"])("uses the same clipboard message when the document is %s", async (state) => {
     transport.mockImplementation(async () => {
       if (state === "changed") mocks.document.getText.mockReturnValue("Edited text.");
@@ -195,7 +225,7 @@ describe("Humanize selection", () => {
     expect(mocks.workspace.applyEdit).toHaveBeenCalledTimes(state === "read-only" || state === "edit rejected" ? 1 : 0);
     expect(mocks.clipboard.writeText).toHaveBeenCalledExactlyOnceWith(completed.output);
     expect(mocks.window.showInformationMessage).toHaveBeenCalledWith(
-      "We couldn't replace your selection because the text changed, the file was closed or it's read-only. The rewrite was copied to your clipboard instead. Humanized. 5 credits used.",
+      "We couldn't replace the selection, so the rewrite is on your clipboard. Humanized. 5 credits used.",
     );
   });
 
