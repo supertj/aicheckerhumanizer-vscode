@@ -1,0 +1,96 @@
+{
+  "name": "aicheckerhumanizer",
+  "publisher": "aicheckerhumanizer",
+  "displayName": "AI Checker Humanizer: AI Detector & Humanizer",
+  "description": "Check selected Markdown, LaTeX or plain text for AI writing, then humanize it in place, using your AI Checker Humanizer API key.",
+  "version": "1.0.0",
+  "license": "MIT",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./dist/extension.js",
+  "icon": "images/icon.png",
+  "categories": ["Other"],
+  "keywords": ["ai detector", "ai checker", "ai humanizer", "humanize ai text", "markdown", "latex", "writing"],
+  "homepage": "https://aicheckerhumanizer.com/ai-humanizer-api",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/supertj/aicheckerhumanizer-vscode"
+  },
+  "bugs": { "url": "https://github.com/supertj/aicheckerhumanizer-vscode/issues" },
+  "galleryBanner": { "theme": "light" },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --minify",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "vscode:prepublish": "npm run build",
+    "package": "vsce package --no-dependencies"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "aicheckerhumanizer.check",
+        "title": "Check selection for AI",
+        "category": "AI Checker Humanizer"
+      },
+      {
+        "command": "aicheckerhumanizer.humanize",
+        "title": "Humanize selection",
+        "category": "AI Checker Humanizer"
+      },
+      {
+        "command": "aicheckerhumanizer.balance",
+        "title": "Show API credit balance",
+        "category": "AI Checker Humanizer"
+      },
+      {
+        "command": "aicheckerhumanizer.clearHighlights",
+        "title": "Clear AI highlights",
+        "category": "AI Checker Humanizer"
+      },
+      {
+        "command": "aicheckerhumanizer.setApiKey",
+        "title": "Set API key",
+        "category": "AI Checker Humanizer"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "aicheckerhumanizer.check",
+          "when": "editorHasSelection && editorLangId =~ /^(markdown|latex|tex|plaintext)$/",
+          "group": "aicheckerhumanizer@1"
+        },
+        {
+          "command": "aicheckerhumanizer.humanize",
+          "when": "editorHasSelection && editorLangId =~ /^(markdown|latex|tex|plaintext)$/",
+          "group": "aicheckerhumanizer@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "AI Checker Humanizer",
+      "properties": {
+        "aicheckerhumanizer.mode": {
+          "type": "string",
+          "enum": ["standard", "academic", "casual", "concise"],
+          "default": "standard",
+          "description": "How the rewrite should sound: Standard, Academic, Casual or Concise."
+        },
+        "aicheckerhumanizer.strength": {
+          "type": "string",
+          "enum": ["light", "medium", "heavy"],
+          "default": "medium",
+          "description": "Controls how much the wording changes in chunk-by-chunk rewrites. When our detector checks the full English rewrite, only the Mode setting is used."
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "ovsx": "1.4.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
+  }
+}
