@@ -12,7 +12,7 @@ const BUSY_ERROR = "The service is busy right now. No credits were used. Try aga
 const CONCURRENT_ERROR = "Too many checks are running on your account. Wait for one to finish, then try again. No credits were used.";
 const CONCURRENT_LIMIT = { error: "rate_limited", reason: "too_many_concurrent" };
 const IN_PROGRESS = "This check is still running. Wait a moment, then check your credit balance before running it again.";
-const NOT_HUMANIZED = "We couldn't return a rewrite that our detector rates likely human. Your text is unchanged and no credits were used. Try again, or choose a different rewrite mode.";
+const NOT_HUMANIZED = "Our detector didn't rate the rewrite as likely human-written, so your text is unchanged. No credits were used. Try again, or choose a different rewrite mode.";
 const INVALID_KEY = "Your API key didn't work. It may be mistyped or revoked. Enter it again, or create a new key at https://aicheckerhumanizer.com/account#api";
 
 function response(body: object, status = 200, retryAfter?: string): Response {
@@ -125,8 +125,8 @@ describe("API client", () => {
   });
 
   it.each([
-    [350, "The selection has too many paragraphs or long passages to rewrite at once (the limit is 350 chunks). Select less text and try again."],
-    [undefined, "The selection has too many paragraphs or long passages to rewrite at once. Select less text and try again."],
+    [350, "This selection splits into too many chunks to rewrite at once (the limit is 350). Select fewer paragraphs, or part of a long one."],
+    [undefined, "This selection splits into too many chunks to rewrite at once. Select fewer paragraphs, or part of a long one."],
   ])("describes the rewrite chunk limit with maxUnits %s", async (maxUnits, message) => {
     const { client, transport } = setup();
     transport.mockResolvedValue(response({ error: "too_many_units", maxUnits, message: "Original API message." }, 413));
