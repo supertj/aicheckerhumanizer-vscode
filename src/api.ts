@@ -365,7 +365,7 @@ export function formatHumanize(task: HumanizeTask, skippedWords: number): string
   // The API docs' Task statuses table lists zero credits for unchanged, failed and cancelled tasks.
   if (task.status === "unchanged") return "The rewrite left your text as it was. No credits were used.";
   if (task.status === "failed" && task.reason === "not_humanized") {
-    return "Your text is unchanged and no credits were used. Our detector didn't rate any rewrite as likely human-written. Try again, or choose a different rewrite mode.";
+    return "Your text is unchanged and no credits were used. We didn't return a rewrite our detector rated likely human. Try again, or choose a different rewrite mode.";
   }
   if (task.status === "failed" && (task.reason === "queue_timeout" || task.reason === "unavailable")) {
     return "The rewriter is busy right now. No credits were used. Try again in a minute.";

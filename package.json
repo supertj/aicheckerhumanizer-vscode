@@ -79,7 +79,7 @@
           "type": "string",
           "enum": ["light", "medium", "heavy"],
           "default": "medium",
-          "description": "Controls how much the wording changes in chunk-by-chunk rewrites. When our detector checks the full English rewrite, only Rewrite mode is used."
+          "description": "Controls how much the wording changes in chunk-by-chunk rewrites. When our detector checks the full English rewrite, only the Mode setting is used."
         }
       }
     }
