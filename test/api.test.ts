@@ -9,10 +9,10 @@ const COMPLETED: HumanizeTask = { taskId: TASK_ID, status: "completed", output: 
 const NETWORK_ERROR = "Couldn't reach AI Checker Humanizer. Check your connection, then check your credit balance before trying again.";
 const POLL_ERROR = "We stopped waiting for the rewrite after 10 minutes. It may still finish and use credits. Check your balance before trying again.";
 const BUSY_ERROR = "The service is busy right now. No credits were used. Try again in a minute.";
-const CONCURRENT_ERROR = "Too many checks are running at once. Wait a few seconds and try again. No credits were used.";
+const CONCURRENT_ERROR = "Too many checks are running on your account. Wait for one to finish, then try again. No credits were used.";
 const CONCURRENT_LIMIT = { error: "rate_limited", reason: "too_many_concurrent" };
 const IN_PROGRESS = "This check is still running. Wait a moment, then check your credit balance before running it again.";
-const NOT_HUMANIZED = "Our detector didn't rate the rewrite as likely human, so we kept your original text. No credits were used. Try again, or choose a different rewrite mode.";
+const NOT_HUMANIZED = "We couldn't return a rewrite that our detector rates likely human. Your text is unchanged and no credits were used. Try again, or choose a different rewrite mode.";
 const INVALID_KEY = "Your API key didn't work. It may be mistyped or revoked. Enter it again, or create a new key at https://aicheckerhumanizer.com/account#api";
 
 function response(body: object, status = 200, retryAfter?: string): Response {
@@ -107,7 +107,6 @@ describe("API client", () => {
     [409, { error: "busy" }, "Another rewrite on your account is still running. Wait for it to finish, then try again.", undefined],
     [413, { error: "too_long", maxWords: 10_000 }, "The selection is too long. A check takes up to 10,000 words. Select less text and try again.", undefined],
     [413, { error: "too_long" }, "The selection is too long. Select less text and try again.", undefined],
-    [413, { error: "too_many_units" }, "This selection splits into more than 200 chunks, the limit for one rewrite. Select less text and try again.", undefined],
     [422, { error: "language_unsupported" }, "This text isn't in a language we support. We work with English, Spanish, Portuguese and French.", undefined],
     [422, { error: "nothing_to_rewrite" }, "There's nothing we can rewrite in this selection. Select at least one full sentence.", undefined],
     [429, { error: "api_paused" }, "Too many checks or rewrites today ended without a result, so new ones are paused until midnight UTC. No credits were used.", undefined],
@@ -123,6 +122,16 @@ describe("API client", () => {
     transport.mockResolvedValue(response({ error: "too_long", maxWords: 3_000 }, 413));
     await expect(client.startHumanize("text", "standard", "medium"))
       .rejects.toThrow("The selection is too long. A rewrite takes up to 3,000 words. Select less text and try again.");
+  });
+
+  it.each([
+    [350, "The selection has too many paragraphs or long passages to rewrite at once (the limit is 350 chunks). Select less text and try again."],
+    [undefined, "The selection has too many paragraphs or long passages to rewrite at once. Select less text and try again."],
+  ])("describes the rewrite chunk limit with maxUnits %s", async (maxUnits, message) => {
+    const { client, transport } = setup();
+    transport.mockResolvedValue(response({ error: "too_many_units", maxUnits, message: "Original API message." }, 413));
+    await expect(client.startHumanize("text", "standard", "medium")).rejects.toMatchObject({ message, action: undefined });
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -497,7 +506,7 @@ describe("API message formatting", () => {
       })),
       creditsCharged: 1_234,
       creditsRemaining: 3_456,
-    })).toBe(`AI score 81/100: ${name}.\n1,234 credits used, 3,456 left.\n2 of 3 scored sentences look AI-written or suspicious.`);
+    })).toBe(`AI score 81/100: ${name}.\n1,234 credits used, 3,456 left.\nThe detector scored 3 sentences and flagged 2 as AI-written or suspicious.`);
   });
 
   it("formats multilingual verdicts without a sentence note when the verdict includes other languages", () => {
@@ -560,17 +569,17 @@ describe("API message formatting", () => {
       score: 0,
       verdict: { basis: "dominant_language", language: "en", label: "likely_human" },
       sentences: [{ start: 0, end: 5, color: "human" }],
-    })).toBe("AI score 0/100: Likely human-written.\n0 of 1 scored sentences look AI-written or suspicious.");
+    })).toBe("AI score 0/100: Likely human-written.\nThe detector scored 1 sentence and flagged 0 as AI-written or suspicious.");
   });
 
-  it("uses singular wording for one flagged sentence and one credit used", () => {
+  it("uses singular wording for one credit used and counts one flag", () => {
     expect(formatDetection({
       score: 50,
       verdict: { basis: "dominant_language", language: "en", label: "mixed" },
       sentences: [{ start: 0, end: 5, color: "ai" }, { start: 6, end: 11, color: "human" }],
       creditsCharged: 1,
       creditsRemaining: 10,
-    })).toBe("AI score 50/100: Mixed.\n1 credit used, 10 left.\n1 of 2 scored sentences looks AI-written or suspicious.");
+    })).toBe("AI score 50/100: Mixed.\n1 credit used, 10 left.\nThe detector scored 2 sentences and flagged 1 as AI-written or suspicious.");
   });
 
   it("formats completion and partial completion with skipped words", () => {

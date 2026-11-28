@@ -108,7 +108,7 @@ function responseError(
   }
   if (status === 429 && body.error === "rate_limited") {
     if (route === "detect" && body.reason === "too_many_concurrent") {
-      return new ApiError("Too many checks are running at once. Wait a few seconds and try again. No credits were used.");
+      return new ApiError("Too many checks are running on your account. Wait for one to finish, then try again. No credits were used.");
     }
     let wait = "a few minutes";
     if (retryAfter !== undefined && retryAfter >= 0 && Number.isFinite(retryAfter)) {
@@ -133,7 +133,8 @@ function responseError(
     return new ApiError(`The selection is too long.${detail} Select less text and try again.`);
   }
   if (status === 413 && body.error === "too_many_units") {
-    return new ApiError("This selection splits into more than 200 chunks, the limit for one rewrite. Select less text and try again.");
+    const limit = typeof body.maxUnits === "number" ? ` (the limit is ${number(body.maxUnits)} chunks)` : "";
+    return new ApiError(`The selection has too many paragraphs or long passages to rewrite at once${limit}. Select less text and try again.`);
   }
   if (status === 422 && body.error === "language_unsupported") {
     return new ApiError("This text isn't in a language we support. We work with English, Spanish, Portuguese and French.");
@@ -324,7 +325,7 @@ export function formatDetection(detection: Detection): string {
   const flagged = sentences.filter(({ color }) => color === "ai" || color === "suspicious").length;
   const scored = flagged + sentences.filter(({ color }) => color === "human").length;
   if (scored) {
-    lines.push(`${number(flagged)} of ${number(scored)} scored sentences ${flagged === 1 ? "looks" : "look"} AI-written or suspicious.`);
+    lines.push(`The detector scored ${quantity(scored, "sentence")} and flagged ${number(flagged)} as AI-written or suspicious.`);
   } else if (verdict && score != null) {
     const wholeTextVerdict = verdict.basis === "dominant_language"
       ? isWholeTextLanguage(verdict.language)
@@ -364,7 +365,7 @@ export function formatHumanize(task: HumanizeTask, skippedWords: number): string
   // The API docs' Task statuses table lists zero credits for unchanged, failed and cancelled tasks.
   if (task.status === "unchanged") return "The rewrite left your text as it was. No credits were used.";
   if (task.status === "failed" && task.reason === "not_humanized") {
-    return "Our detector didn't rate the rewrite as likely human, so we kept your original text. No credits were used. Try again, or choose a different rewrite mode.";
+    return "We couldn't return a rewrite that our detector rates likely human. Your text is unchanged and no credits were used. Try again, or choose a different rewrite mode.";
   }
   if (task.status === "failed" && (task.reason === "queue_timeout" || task.reason === "unavailable")) {
     return "The rewriter is busy right now. No credits were used. Try again in a minute.";
